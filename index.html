@@ -219,6 +219,11 @@
     transition: all .15s; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .chip:hover { color: var(--text); border-color: var(--accent2); }
+  .chip-demo {
+    display: inline-flex; align-items: center; gap: 8px; font: inherit; font-size: 14px; font-weight: 700;
+    color: var(--text); border-color: var(--accent2); padding: 7px 16px;
+  }
+  .chip-demo:hover { transform: translateY(-1px); }
 
   /* ---------- Status / stepper ---------- */
   .status {
@@ -395,9 +400,7 @@
     </div>
     <div class="examples">
       <span class="label" id="examplesLabel">Try a demo:</span>
-      <span class="chip" data-url="https://www.youtube.com/@MrBeast">@MrBeast</span>
-      <span class="chip" data-url="https://www.youtube.com/@Fireship">@Fireship</span>
-      <span class="chip" data-url="https://www.youtube.com/watch?v=dQw4w9WgXcQ">Any video link</span>
+      <button type="button" class="chip chip-demo" data-url="https://www.youtube.com/@rem-tex" title="https://www.youtube.com/@rem-tex"><svg aria-hidden="true" width="16" height="12" viewBox="0 0 24 17"><rect width="24" height="17" rx="4" fill="#ff0033"/><path d="M9.6 4.6v7.8l6.6-3.9z" fill="#fff"/></svg>@rem-tex</button>
     </div>
   </section>
 
