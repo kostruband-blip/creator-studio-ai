@@ -34,9 +34,18 @@ jobs:
           note("status", call("?t=%d" % ts))
           note("model klein", call("?bgcheck=1&model=klein&t=%d" % ts))
           note("model schnell", call("?bgcheck=1&model=schnell&t=%d" % ts))
-          bg = lambda i: json.dumps({"bg": "young woman with headphones at a computer desk, cinematic light, no text", "seed": ts + i}).encode()
-          with cf.ThreadPoolExecutor(3) as ex:
-              for i, r in enumerate(ex.map(lambda i: call("", bg(i)), range(3))):
-                  note("browser-like request %d" % i, r)
+          P = ["Close-up of a hand holding a tire repair tool near a car tire, bright daylight, high contrast, YouTube thumbnail background, no text",
+               "A man in a garage next to a car wheel on a balancing rig, thumbs up, cinematic lighting, YouTube thumbnail background, no text",
+               "Close-up of a DIY wheel balancing device made of metal and bearings, workshop atmosphere, YouTube thumbnail background, no text"]
+          bg = lambda i, tag: json.dumps({"bg": P[i % 3] + " " + tag, "seed": ts + i}).encode()
+          for k in range(6):
+              r = call("", bg(k, "s%d" % k))
+              b = r.get("body") if isinstance(r.get("body"), dict) else {}
+              note("one at a time %d" % k, {"s": r["s"], "ok": b.get("success"), "tried": b.get("tried")})
+          for rnd in range(2):
+              with cf.ThreadPoolExecutor(3) as ex:
+                  res = list(ex.map(lambda i: call("", bg(i, "p%d" % rnd)), range(3)))
+              note("3 at once, round %d" % rnd, [{"s": r["s"], "ok": (r.get("body") or {}).get("success") if isinstance(r.get("body"), dict) else None,
+                                                  "tried": (r.get("body") or {}).get("tried") if isinstance(r.get("body"), dict) else r.get("err")} for r in res])
           PY
           python3 d.py
