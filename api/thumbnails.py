@@ -70,16 +70,18 @@ CF_TOKEN = (os.environ.get("CF_API_TOKEN") or os.environ.get("CLOUDFLARE_API_TOK
 CF_URL = "https://api.cloudflare.com/client/v4/accounts/%s/ai/run/"
 # FLUX.2 klein: native 1280x720 (~100 neurons); FLUX.1 schnell: square 1024 (~58 neurons) as backup.
 # Free allocation: 10,000 neurons per day -> roughly 95-170 backgrounds per day.
-# FLUX.1 schnell first: answers in ~2-5 s (square 1024 picture, the page crops it to 16:9).
-# FLUX.2 klein draws 1280x720 natively, but on Workers AI it often hangs for 40+ s, so it is the backup.
-CF_MODELS = ["@cf/black-forest-labs/flux-1-schnell", "@cf/black-forest-labs/flux-2-klein-4b"]
+# FLUX.1 schnell: answers in ~2-5 s, sometimes 20+ s under load (square 1024 picture, the page crops it
+# to 16:9). FLUX.2 klein (native 1280x720) hangs for 40+ s on Workers AI, so it is off by default;
+# enable it with CF_MODEL="@cf/black-forest-labs/flux-1-schnell,@cf/black-forest-labs/flux-2-klein-4b".
+CF_MODELS = ["@cf/black-forest-labs/flux-1-schnell"]
 # Optional override / order, e.g. CF_MODEL="@cf/black-forest-labs/flux-1-schnell" (comma separated)
 _cf_env = [m.strip() for m in (os.environ.get("CF_MODEL") or "").split(",") if m.strip()]
 if _cf_env:
     CF_MODELS = _cf_env
 # Per-model time limits (s). FLUX.2 klein sometimes hangs for 30+ s on Workers AI, so it gets a short
 # slice and the fast FLUX.1 schnell always keeps enough time to answer.
-CF_SLICE = {"flux-2": 14, "default": 25}
+CF_SLICE = {"flux-2": 14, "default": 40}
+CF_BUDGET = 45         # seconds for Cloudflare in one request (function maxDuration 60)
 CF_RESERVE = 9         # seconds kept for the next model in the list
 CF_COOLDOWN = 600      # skip a model that just timed out for 10 min (warm function instance)
 _cf_slow = {}          # model -> time.time() when it last timed out
@@ -814,7 +816,8 @@ def cf_background(prompt, seed, size, deadline, tried, models=None, max_slice=No
     """Cloudflare Workers AI. -> result dict on success, None to try the next service."""
     models = models or CF_MODELS
     now = time.time()
-    live = [m for m in models if now - _cf_slow.get(m, 0) > CF_COOLDOWN]
+    # the first (main) model is never skipped: one slow answer must not switch it off for 10 min
+    live = [m for k, m in enumerate(models) if k == 0 or now - _cf_slow.get(m, 0) > CF_COOLDOWN]
     for m in models:
         if m not in live:
             tried.append("cloudflare %s: skipped (timed out %ds ago)" % (m.split("/")[-1], now - _cf_slow[m]))
@@ -874,25 +877,33 @@ def ai_background(prompt, seed, size=(BG_W, BG_H)):
     prompt = _clean(prompt, 600) or "dramatic cinematic studio scene, no text"
     seed = int(seed) % 2147483647
     tried = []
-    if CF_ACCOUNT and CF_TOKEN:
-        r = cf_background(prompt, seed, size, time.time() + (30 if HF_TOKEN else HF_BUDGET), tried)
+    t0 = time.time()
+    cf_on = bool(CF_ACCOUNT and CF_TOKEN)
+    if cf_on:
+        r = cf_background(prompt, seed, size, t0 + CF_BUDGET, tried)
         if r:
             return r
-    if HF_TOKEN:
-        r = hf_background(prompt, seed, size)
+    cf_auth = any("HTTP 401" in x or "HTTP 403" in x for x in tried)
+    left = 56 - (time.time() - t0)
+    if HF_TOKEN and left >= 10:
+        r = hf_background(prompt, seed, size, budget=min(HF_BUDGET, left))
         r["tried"] = tried + (r.get("tried") or [])
-        return r
-    return {"success": False, "code": 503, "tried": tried, "error": tried[-1] if tried else "no answer",
-            "setup": CF_HELP if any("HTTP 401" in x or "HTTP 403" in x for x in tried) else None}
+        if r.get("success") or not cf_on:
+            return r
+        tried = r["tried"]
+    # Cloudflare is the main service: report its state, not Hugging Face's 402, so the page retries
+    # the server next time instead of switching to Pollinations for the whole session.
+    return {"success": False, "code": 401 if cf_auth else 503, "tried": tried,
+            "error": tried[-1] if tried else "no answer", "setup": CF_HELP if cf_auth else None}
 
 
-def hf_background(prompt, seed, size=(BG_W, BG_H)):
+def hf_background(prompt, seed, size=(BG_W, BG_H), budget=None):
     """-> {"success": True, "image": data-URL, "model", "provider"} or {"success": False, "error", "code", "tried"}."""
     if not HF_TOKEN:
         return {"success": False, "code": 0, "error": "HF_TOKEN is not set", "setup": HF_HELP}
     prompt = _clean(prompt, 600) or "dramatic cinematic studio scene, no text"
     seed = int(seed) % 2147483647
-    deadline = time.time() + HF_BUDGET
+    deadline = time.time() + (budget or HF_BUDGET)
     tried, last_code = [], 503
     for model in HF_MODELS:
         if deadline - time.time() < 6:

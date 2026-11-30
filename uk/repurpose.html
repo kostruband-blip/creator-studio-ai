@@ -175,6 +175,11 @@
     max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left;
   }
   .chip:hover { color: var(--text); border-color: var(--accent2); }
+  .chip-demo {
+    display: inline-flex; align-items: center; gap: 8px; font: inherit; font-size: 14px; font-weight: 700;
+    color: var(--text); border-color: var(--accent2); padding: 7px 16px;
+  }
+  .chip-demo:hover { transform: translateY(-1px); }
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 
 
@@ -376,9 +381,7 @@
              placeholder="https://www.youtube.com/watch?v=…" />
       <div class="examples">
         <span class="label" data-i18n="examplesLabel">Try in 1 click:</span>
-        <button type="button" class="chip" data-url="https://www.youtube.com/watch?v=UF8uR6Z6KLc" data-i18n="ex1">Steve Jobs: Stanford speech</button>
-        <button type="button" class="chip" data-url="https://www.youtube.com/watch?v=zjkBMFhNj_g" data-i18n="ex2">Karpathy: Intro to LLMs</button>
-        <button type="button" class="chip" data-url="https://www.youtube.com/watch?v=5C_HPTJg5ek" data-i18n="ex3">Rust in 100 Seconds</button>
+        <button type="button" class="chip chip-demo" data-url="https://youtu.be/0TZPOmktw2U" title="https://youtu.be/0TZPOmktw2U"><svg aria-hidden="true" width="16" height="12" viewBox="0 0 24 17"><rect width="24" height="17" rx="4" fill="#ff0033"/><path d="M9.6 4.6v7.8l6.6-3.9z" fill="#fff"/></svg><span id="demoVideoTx">Demo video</span></button>
       </div>
     </div>
 
@@ -520,6 +523,7 @@
       subtagline: "Paste a video link and get a Telegram post, an SEO blog article and 5 short posts for X / Threads in one click.",
       urlLabel: "YouTube video link",
       examplesLabel: "Try in 1 click:",
+      demoVideo: "Demo video",
       ex1: "Steve Jobs: Stanford speech",
       ex2: "Karpathy: Intro to LLMs",
       ex3: "Rust in 100 Seconds",
@@ -579,6 +583,7 @@
       subtagline: "Вставьте ссылку на видео и получите пост для Telegram, SEO-статью для блога и 5 коротких постов для X / Threads в один клик.",
       urlLabel: "Ссылка на видео YouTube",
       examplesLabel: "Попробуйте в 1 клик:",
+      demoVideo: "Демо-видео",
       ex1: "Стив Джобс: речь в Стэнфорде",
       ex2: "Карпатый: введение в LLM",
       ex3: "Rust за 100 секунд",
@@ -638,6 +643,7 @@
       subtagline: "Вставте посилання на відео й отримайте пост для Telegram, SEO-статтю для блогу та 5 коротких постів для X / Threads в один клік.",
       urlLabel: "Посилання на відео YouTube",
       examplesLabel: "Спробуйте в 1 клік:",
+      demoVideo: "Демо-відео",
       ex1: "Стів Джобс: промова у Стенфорді",
       ex2: "Карпатий: вступ до LLM",
       ex3: "Rust за 100 секунд",
@@ -708,6 +714,7 @@
   // ---------- language ----------
   function applyLang() {
     if (window.CSI) CSI.sync(lang);
+    if (el("demoVideoTx")) el("demoVideoTx").textContent = t("demoVideo");
     var nodes = document.querySelectorAll("[data-i18n]");
     for (var i = 0; i < nodes.length; i++) nodes[i].textContent = t(nodes[i].getAttribute("data-i18n"));
     var ph = document.querySelectorAll("[data-i18n-ph]");
