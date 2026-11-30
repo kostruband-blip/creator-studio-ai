@@ -95,7 +95,7 @@ the Telegram bot [@remtex_shorts_ai_bot](https://t.me/remtex_shorts_ai_bot).
 | `SUBS_PROXY_TOKEN`   | optional | Sent to the backup subtitle server as the `X-Token` header.        |
 | `SUBS_PROXY_TIMEOUT` | optional | Seconds to wait for the backup subtitle server (default 50, 10–70). |
 | `CF_ACCOUNT_ID`      | optional | Thumbnail Lab: Cloudflare account ID for **Workers AI** (free 10,000 neurons/day ≈ 95–170 backgrounds). Backgrounds are drawn by FLUX.1 schnell (square, cropped to 16:9; up to 40 s per picture) — tried first. FLUX.2 klein is off by default (it hangs on Workers AI), enable it via `CF_MODEL`. |
-| `CF_API_TOKEN`       | optional | Cloudflare API token (template "Workers AI"). Check: `/api/thumbnails?bgcheck=1` (one model: `&model=klein` / `&model=schnell`) or GitHub → Actions → "Thumbnail backgrounds check". FLUX.1 schnell only `prompt` + `steps` (no `seed`). Workers AI usually answers in ~2 s but about 1 call in 5 hangs, so the server hedges: no picture after 7 s → the same request again in parallel (max 4), first picture wins. If all fail the page asks the server once more before Pollinations. |
+| `CF_API_TOKEN`       | optional | Cloudflare API token (template "Workers AI"). Check: `/api/thumbnails?bgcheck=1` (one model: `&model=klein` / `&model=schnell`) or GitHub → Actions → "Thumbnail backgrounds check". FLUX.1 schnell only `prompt` + `steps` (no `seed`). Workers AI usually answers in ~2 s but about 1 call in 5 hangs, so the server hedges: no picture after 7 s → the same request again in parallel, first picture wins (max 3). If all fail the page asks the server once more before Pollinations. |
 | `CF_MODEL`           | optional | Override / order of Workers AI models, comma separated (e.g. `@cf/black-forest-labs/flux-1-schnell`). |
 
 > **Gemini 429 (quota exceeded)?** Free limits are counted **per Google Cloud project and per model** (daily limits reset at midnight Pacific). Extra keys only help if they come from **different projects**. Check your live limits at https://aistudio.google.com/rate-limit or enable billing for higher limits.
@@ -141,6 +141,7 @@ That's it — visit the deployed site, paste a YouTube link, and analyze.
 4. Backgrounds: if Cloudflare Workers AI (`CF_ACCOUNT_ID` + `CF_API_TOKEN`) is set, the
    browser asks `POST /api/thumbnails {"bg": prompt, "seed": n}` (3 in parallel) and gets a ready data-URL
    from FLUX.1 schnell (hedged calls, see `CF_API_TOKEN` above).
+   Cloudflare free quota: 10,000 neurons/day per Cloudflare account; one FLUX.1 schnell picture (1024², 4 steps) = 4 tiles × 4.8 + 4 steps × 9.6 = 57.6 neurons → ~170 pictures/day, reset 00:00 UTC. When Cloudflare answers 429 / 4006 the server stops calling it until the reset (`bg_quota_reset` in the answers) and the page shows a notice and uses Pollinations at once. Workers Paid ($5/month) keeps the same 10,000 free neurons and bills the rest at $0.011 per 1,000 neurons (~$0.0006 per picture).
    Otherwise (or if Cloudflare fails) the free `https://image.pollinations.ai/prompt/...` endpoint is used with
    a short prompt (`bg_prompt`, ≤ 12 words), one picture per ≥ 47 s with a countdown, the image is
    zoomed 1.08× from the top (the bottom strip with the free-tier mark is cut off), and "Free limit
