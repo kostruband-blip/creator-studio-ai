@@ -25,9 +25,9 @@ jobs:
               s, d = post({"topic": topic, "lang": "ru"})
               cs = d.get("concepts") or []
               note("run%d concepts %ss" % (run, s), {"ai": d.get("ai"), "bg_api": d.get("bg_api"), "err": d.get("error"),
-                   "prompts": [c.get("prompt") for c in cs], "short": [c.get("bg_prompt") for c in cs]})
+                   "prompts": [c.get("image_prompt") for c in cs], "short": [c.get("bg_prompt") for c in cs]})
               def bg(c):
-                  return post({"bg": c.get("prompt"), "seed": int(time.time()*1000) % 10**9})
+                  return post({"bg": c.get("image_prompt"), "seed": int(time.time()*1000) % 10**9})
               with cf.ThreadPoolExecutor(3) as ex:
                   res = list(ex.map(bg, cs))
               for i, (s2, r) in enumerate(res):
