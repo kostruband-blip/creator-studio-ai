@@ -1,4 +1,4 @@
-name: Thumbnail backgrounds check (Cloudflare / HF)
+name: Thumbnail backgrounds check (Cloudflare)
 
 # Manual: GitHub -> Actions -> "Thumbnail backgrounds check" -> Run workflow.
 # Calls the production API like the browser does and prints which AI service drew each picture

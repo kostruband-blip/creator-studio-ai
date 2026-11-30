@@ -30,11 +30,9 @@ highlight (the accent word of overlay_text) and badge (1-2 word sticker).
 
 POST /api/thumbnails   {"bg": "<image prompt>", "seed": 123}
   Optional AI background: Cloudflare Workers AI (CF_ACCOUNT_ID + CF_API_TOKEN, free daily
-  allocation) first, then Hugging Face when HF_TOKEN is set in Vercel
-  (free token: huggingface.co/settings/tokens). Returns
-  {"success": true, "image": "data:image/...;base64,...", "model": "..."}
-  or {"success": false, "error": "...", "code": 401|402|503|...}. Without HF_TOKEN the
-  browser uses the free Pollinations service instead.
+  allocation). Returns {"success": true, "image": "data:image/...;base64,...", "model": "..."}
+  or {"success": false, "error": "...", "code": 0|401|503}. Without Cloudflare (or when it
+  fails) the browser uses the free Pollinations service instead.
 """
 
 import base64
@@ -65,7 +63,6 @@ from _gemini import (  # noqa: E402
 REQUEST_BUDGET = 54   # whole request; vercel.json maxDuration for this function: 60
 GEMINI_BUDGET = 45    # seconds for the Gemini carousel
 YT_KEY = (os.environ.get("YOUTUBE_API_KEY") or "").strip()
-HF_TOKEN = (os.environ.get("HF_TOKEN") or "").strip()
 CF_ACCOUNT = (os.environ.get("CF_ACCOUNT_ID") or os.environ.get("CLOUDFLARE_ACCOUNT_ID") or "").strip()
 CF_TOKEN = (os.environ.get("CF_API_TOKEN") or os.environ.get("CLOUDFLARE_API_TOKEN") or "").strip()
 CF_URL = "https://api.cloudflare.com/client/v4/accounts/%s/ai/run/"
@@ -91,15 +88,6 @@ CF_HEDGE_MAX = 4
 CF_RESERVE = 9         # seconds kept for the next model in the list
 CF_COOLDOWN = 600      # skip a model that just timed out for 10 min (warm function instance)
 _cf_slow = {}          # model -> time.time() when it last timed out
-HF_ROUTER = "https://router.huggingface.co/"
-HF_HUB_API = "https://huggingface.co/api/models/"
-HF_MODELS = [m.strip() for m in (os.environ.get("HF_MODEL") or "").split(",") if m.strip()] + [
-    "black-forest-labs/FLUX.1-schnell",
-    "black-forest-labs/FLUX.1-dev",
-]
-# image providers we know how to call through the HF router, in order of preference
-HF_PROVIDERS = ["hf-inference", "together", "nscale", "fal-ai", "replicate"]
-HF_BUDGET = 52        # seconds for one background (function maxDuration 60)
 BG_W, BG_H = 1280, 720
 SHORT_PROMPT_WORDS = 12
 YT_TIMEOUT = 6
@@ -623,7 +611,6 @@ def generate(topic, niche, lang):
                         "Or the topic / draft title in words, e.g. 'How to balance a car wheel at home'"]}}
     out = _generate(topic, niche, lang, video, notes)
     if out.get("success"):
-        out["hf"] = bool(HF_TOKEN)
         out["bg_api"] = bg_api()
     if video and out.get("success"):
         out["video"] = {k: video[k] for k in ("id", "url", "title", "channel", "thumbnail")}
@@ -678,117 +665,6 @@ def _generate(topic, niche, lang, video=None, notes=""):
         "ai": ai,
         "seed": random.randint(1, 10 ** 6),
     }
-
-
-# ---------------------------------------------------------------------------
-# Optional AI background through Hugging Face (HF_TOKEN)
-# ---------------------------------------------------------------------------
-
-HF_HELP = {"title": "Free AI backgrounds via Hugging Face (optional)", "steps": [
-    "Create a free account at huggingface.co and open Settings -> Access Tokens.",
-    "Create a token (type: Read is enough, or Fine-grained with 'Make calls to Inference Providers').",
-    "Vercel -> Project -> Settings -> Environment Variables: add HF_TOKEN = hf_...",
-    "Redeploy. Without HF_TOKEN the free Pollinations service is used automatically."]}
-
-
-def _hf_error(e):
-    try:
-        body = e.read().decode("utf-8", "replace")
-    except Exception:
-        body = ""
-    msg = body
-    try:
-        j = json.loads(body)
-        msg = j.get("error") if isinstance(j, dict) else body
-        if isinstance(msg, dict):
-            msg = msg.get("message") or json.dumps(msg)
-    except ValueError:
-        pass
-    return re.sub(r"\s+", " ", str(msg or ""))[:160]
-
-
-_HF_MAPPING = {}
-
-
-def _hf_request(url, payload=None, timeout=30, extra=None, raw=False):
-    h = {"Authorization": "Bearer " + HF_TOKEN, "User-Agent": "CreatorStudioAI/1.0"}
-    if payload is not None:
-        h["Content-Type"] = "application/json"
-    h.update(extra or {})
-    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8") if payload is not None else None,
-                                 headers=h)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-        data = resp.read()
-    if raw:
-        return ctype, data
-    return json.loads(data.decode("utf-8", "replace"))
-
-
-def hf_providers(model, timeout=8):
-    """Live text-to-image providers of `model` on the HF router: [(provider, provider_model_id)]."""
-    if model in _HF_MAPPING:
-        return _HF_MAPPING[model]
-    info = _hf_request(HF_HUB_API + model + "?expand=inferenceProviderMapping", timeout=timeout)
-    mapping = info.get("inferenceProviderMapping") if isinstance(info, dict) else None
-    items = []
-    if isinstance(mapping, dict):
-        items = [dict(v, provider=k) for k, v in mapping.items() if isinstance(v, dict)]
-    elif isinstance(mapping, list):
-        items = [v for v in mapping if isinstance(v, dict)]
-    live = {}
-    for v in items:
-        if v.get("status", "live") == "live" and v.get("task", "text-to-image") == "text-to-image" \
-                and v.get("provider") in HF_PROVIDERS and v.get("providerId"):
-            live[v["provider"]] = v["providerId"]
-    out = [(p, live[p]) for p in HF_PROVIDERS if p in live]
-    _HF_MAPPING[model] = out
-    return out
-
-
-def _download(url, timeout):
-    req = urllib.request.Request(url, headers={"User-Agent": "CreatorStudioAI/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return (resp.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip().lower(), resp.read()
-
-
-def hf_generate(provider, pid, model, prompt, seed, size, timeout):
-    """One call through the HF router -> (content_type, bytes). Raises on any error."""
-    w, h = size
-    fast = "schnell" in model.lower()
-    if provider == "hf-inference":
-        params = {"width": w, "height": h, "seed": seed}
-        if fast:
-            params["num_inference_steps"] = 4
-        return _hf_request(HF_ROUTER + "hf-inference/models/" + pid, {"inputs": prompt, "parameters": params},
-                           timeout, {"Accept": "image/jpeg"}, raw=True)
-    if provider == "together":
-        payload = {"prompt": prompt, "response_format": "base64", "model": pid, "width": w, "height": h, "seed": seed}
-        if fast:
-            payload["steps"] = 4
-        d = _hf_request(HF_ROUTER + "together/v1/images/generations", payload, timeout)
-        return "image/jpeg", base64.b64decode(d["data"][0]["b64_json"])
-    if provider == "nscale":
-        d = _hf_request(HF_ROUTER + "nscale/v1/images/generations",
-                        {"response_format": "b64_json", "prompt": prompt, "model": pid, "size": "%dx%d" % (w, h)}, timeout)
-        return "image/png", base64.b64decode(d["data"][0]["b64_json"])
-    if provider == "fal-ai":
-        payload = {"prompt": prompt, "image_size": {"width": w, "height": h}, "seed": seed}
-        if fast:
-            payload["num_inference_steps"] = 4
-        d = _hf_request(HF_ROUTER + "fal-ai/" + pid, payload, timeout)
-        return _download(d["images"][0]["url"], timeout)
-    if provider == "replicate":
-        route = "replicate/v1/predictions" if ":" in pid else "replicate/v1/models/%s/predictions" % pid
-        payload = {"input": {"prompt": prompt, "width": w, "height": h, "seed": seed, "aspect_ratio": "16:9"}}
-        if ":" in pid:
-            payload["version"] = pid.split(":", 1)[1]
-        d = _hf_request(HF_ROUTER + route, payload, timeout, {"Prefer": "wait"})
-        outp = d.get("output")
-        if not outp:
-            raise RuntimeError("replicate: no output yet (%s)" % d.get("status"))
-        return _download(outp if isinstance(outp, str) else outp[0], timeout)
-    raise RuntimeError("unsupported provider " + provider)
 
 
 CF_HELP = {"title": "Free AI backgrounds via Cloudflare Workers AI", "steps": [
@@ -910,90 +786,25 @@ def cf_background(prompt, seed, size, deadline, tried, models=None, max_slice=No
 
 
 def ai_background(prompt, seed, size=(BG_W, BG_H)):
-    """Cloudflare Workers AI (free daily allocation) -> Hugging Face -> error (browser then uses Pollinations)."""
-    if not (CF_ACCOUNT and CF_TOKEN) and not HF_TOKEN:
-        return {"success": False, "code": 0, "error": "no image service configured (CF_ACCOUNT_ID + CF_API_TOKEN or HF_TOKEN)",
+    """Cloudflare Workers AI (free daily allocation) -> error (the browser then uses Pollinations)."""
+    if not (CF_ACCOUNT and CF_TOKEN):
+        return {"success": False, "code": 0, "error": "no image service configured (CF_ACCOUNT_ID + CF_API_TOKEN)",
                 "setup": CF_HELP}
     prompt = _clean(prompt, 600) or "dramatic cinematic studio scene, no text"
     seed = int(seed) % 2147483647
     tried = []
-    t0 = time.time()
-    cf_on = bool(CF_ACCOUNT and CF_TOKEN)
-    if cf_on:
-        r = cf_background(prompt, seed, size, t0 + CF_BUDGET, tried)
-        if r:
-            return r
+    r = cf_background(prompt, seed, size, time.time() + CF_BUDGET, tried)
+    if r:
+        return r
     cf_auth = any("HTTP 401" in x or "HTTP 403" in x for x in tried)
-    left = 56 - (time.time() - t0)
-    if HF_TOKEN and left >= 10:
-        r = hf_background(prompt, seed, size, budget=min(HF_BUDGET, left))
-        r["tried"] = tried + (r.get("tried") or [])
-        if r.get("success") or not cf_on:
-            return r
-        tried = r["tried"]
-    # Cloudflare is the main service: report its state, not Hugging Face's 402, so the page retries
-    # the server next time instead of switching to Pollinations for the whole session.
+    # 503 = busy / no answer -> the page asks the server again next time; 401 -> wrong token
     return {"success": False, "code": 401 if cf_auth else 503, "tried": tried,
             "error": tried[-1] if tried else "no answer", "setup": CF_HELP if cf_auth else None}
 
 
-def hf_background(prompt, seed, size=(BG_W, BG_H), budget=None):
-    """-> {"success": True, "image": data-URL, "model", "provider"} or {"success": False, "error", "code", "tried"}."""
-    if not HF_TOKEN:
-        return {"success": False, "code": 0, "error": "HF_TOKEN is not set", "setup": HF_HELP}
-    prompt = _clean(prompt, 600) or "dramatic cinematic studio scene, no text"
-    seed = int(seed) % 2147483647
-    deadline = time.time() + (budget or HF_BUDGET)
-    tried, last_code = [], 503
-    for model in HF_MODELS:
-        if deadline - time.time() < 6:
-            break
-        try:
-            providers = hf_providers(model)
-        except urllib.error.HTTPError as e:
-            if e.code in (401, 403):
-                return {"success": False, "code": e.code, "setup": HF_HELP, "tried": tried,
-                        "error": "HF_TOKEN was rejected by Hugging Face (HTTP %d)" % e.code}
-            tried.append("%s: mapping HTTP %d" % (model, e.code))
-            continue
-        except Exception as e:
-            tried.append("%s: mapping %s" % (model, type(e).__name__))
-            continue
-        if not providers:
-            tried.append("%s: no live image provider" % model)
-            continue
-        for provider, pid in providers:
-            left = deadline - time.time()
-            if left < 6:
-                break
-            try:
-                ctype, data = hf_generate(provider, pid, model, prompt, seed, size, min(left, 45))
-                if len(data) < 2000:
-                    raise RuntimeError("empty image")
-                if not ctype.startswith("image/"):
-                    ctype = "image/jpeg"
-                return {"success": True, "model": model, "provider": provider, "tried": tried,
-                        "image": "data:%s;base64,%s" % (ctype, base64.b64encode(data).decode("ascii"))}
-            except urllib.error.HTTPError as e:
-                last_code = e.code
-                msg = _hf_error(e)
-                tried.append("%s@%s: HTTP %d %s" % (model, provider, e.code, msg[:90]))
-                if e.code in (401, 403) and "provider" not in msg.lower():
-                    return {"success": False, "code": e.code, "setup": HF_HELP, "tried": tried,
-                            "error": "HF_TOKEN was rejected by Hugging Face (HTTP %d): %s" % (e.code, msg[:120])}
-                if e.code == 402:
-                    return {"success": False, "code": 402, "tried": tried,
-                            "error": "Hugging Face free monthly credits are used up (HTTP 402)"}
-            except Exception as e:  # timeout / network / unexpected JSON
-                last_code = 504
-                tried.append("%s@%s: %s %s" % (model, provider, type(e).__name__, str(e)[:80]))
-    return {"success": False, "code": last_code, "tried": tried,
-            "error": tried[-1] if tried else "no model answered"}
-
-
 def bg_api():
-    """True when the server can draw backgrounds itself (Cloudflare and/or Hugging Face)."""
-    return bool((CF_ACCOUNT and CF_TOKEN) or HF_TOKEN)
+    """True when the server can draw backgrounds itself (Cloudflare Workers AI)."""
+    return bool(CF_ACCOUNT and CF_TOKEN)
 
 
 def parse_lang(value):
@@ -1033,7 +844,7 @@ class handler(BaseHTTPRequestHandler):  # noqa: N801 - required name for Vercel
 
     def do_GET(self):
         query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        if "hfcheck" in query or "bgcheck" in query:   # one small test picture -> status only, no image
+        if "bgcheck" in query:   # one small test picture -> status only, no image
             t0 = time.time()
             want = (query.get("model") or [""])[0].strip().lower()   # ?bgcheck=1&model=klein|schnell
             pick = [m for m in CF_MODELS + ["@cf/black-forest-labs/flux-2-klein-4b", "@cf/black-forest-labs/flux-1-schnell"]
@@ -1046,7 +857,7 @@ class handler(BaseHTTPRequestHandler):  # noqa: N801 - required name for Vercel
                                                               "error": tried[-1] if tried else "no answer"}
             else:
                 r = ai_background("red sports car in a neon garage, cinematic", 7, size=(512, 288))
-            out = {"status": "ok", "cloudflare": bool(CF_ACCOUNT and CF_TOKEN), "hf_token": bool(HF_TOKEN),
+            out = {"status": "ok", "cloudflare": bool(CF_ACCOUNT and CF_TOKEN),
                    "success": r.get("success"),
                    "model": r.get("model"), "provider": r.get("provider"), "tried": r.get("tried"),
                    "error": r.get("error"), "code": r.get("code"),
@@ -1058,7 +869,7 @@ class handler(BaseHTTPRequestHandler):  # noqa: N801 - required name for Vercel
             out.update(gemini_diagnostics())
             _send_json(self, out)
             return
-        _send_json(self, {"status": "ok", "service": "Thumbnail & Title Lab", "hf": bool(HF_TOKEN),
+        _send_json(self, {"status": "ok", "service": "Thumbnail & Title Lab",
                           "cloudflare": bool(CF_ACCOUNT and CF_TOKEN), "bg_api": bg_api()})
 
     def do_POST(self):

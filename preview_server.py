@@ -210,7 +210,7 @@ class Handler(BaseHTTPRequestHandler):
                 data = json.loads(self.rfile.read(length) or b"{}")
             except Exception:
                 data = {}
-            if data.get("bg"):  # optional Hugging Face background: real call only if HF_TOKEN is set
+            if data.get("bg"):  # AI background: real Cloudflare call only if CF_ACCOUNT_ID + CF_API_TOKEN are set
                 self._send(200, json.dumps(thumbs_api.ai_background(data["bg"], data.get("seed") or 1)))
                 return
             topic = (data.get("topic") or "").strip()
@@ -221,7 +221,6 @@ class Handler(BaseHTTPRequestHandler):
             out = thumbs_api.fallback_payload(topic, (data.get("niche") or "").strip(),
                                               thumbs_api.parse_lang(data.get("lang")))
             out["ai"] = "gemini"  # preview: pretend the templates came from Gemini
-            out["hf"] = bool(thumbs_api.HF_TOKEN)
             out["bg_api"] = thumbs_api.bg_api()
             vid, _rest = thumbs_api.split_topic(topic)
             if vid:  # preview: pretend the YouTube link was resolved

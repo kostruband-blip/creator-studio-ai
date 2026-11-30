@@ -525,7 +525,7 @@
       bgLoading: "Drawing the AI background…",
       bgOk: "AI background ready.",
       bgFail: "AI image service did not answer, a studio background is used. Try “New background”.",
-      bgHf: "Drawing the AI background (FLUX)…",
+      bgApi: "Drawing the AI background (FLUX)…",
       hlHint: "Tip: wrap a word in *asterisks* to paint it in the accent colour.",
       badgeLabel: "Sticker text",
       bgQueued: "Waiting in line for the AI background…",
@@ -583,7 +583,7 @@
       bgLoading: "Рисуем ИИ-фон…",
       bgOk: "ИИ-фон готов.",
       bgFail: "Сервис ИИ-картинок не ответил, используется студийный фон. Нажмите «Новый фон».",
-      bgHf: "Рисуем ИИ-фон (FLUX)…",
+      bgApi: "Рисуем ИИ-фон (FLUX)…",
       hlHint: "Совет: возьмите слово в *звёздочки*, чтобы выделить его цветом.",
       badgeLabel: "Текст стикера",
       bgQueued: "Ждём очереди на ИИ-фон…",
@@ -641,7 +641,7 @@
       bgLoading: "Малюємо ШІ-фон…",
       bgOk: "ШІ-фон готовий.",
       bgFail: "Сервіс ШІ-зображень не відповів, використано студійний фон. Натисніть «Новий фон».",
-      bgHf: "Малюємо ШІ-фон (FLUX)…",
+      bgApi: "Малюємо ШІ-фон (FLUX)…",
       hlHint: "Порада: візьміть слово в *зірочки*, щоб виділити його кольором.",
       badgeLabel: "Текст стікера",
       bgQueued: "Чекаємо черги на ШІ-фон…",
@@ -674,7 +674,7 @@
     data: null,        // last API response
     concepts: [],      // concepts with editable overlay text
     bg: [],            // loaded background images (or null)
-    bgState: [],       // "hf" | "queued" | "loading" | "ok" | "fail"
+    bgState: [],       // "api" | "queued" | "loading" | "ok" | "fail"
     bgErr: [],         // short reason of the last failure per card
     sharedBg: null,    // first AI picture of this run, used as a temporary background for the others
     photo: null,       // user photo (downscaled canvas)
@@ -878,7 +878,7 @@
     var waitTxt = eta > 1 ? t("bgWait").replace("{s}", eta) : t("bgQueued");
     if (state.sharedBg && !state.bg[i]) waitTxt = t("bgTemp") + " " + waitTxt;
     var failTxt = "⚠ " + t("bgFail") + (state.bgErr[i] ? " (" + state.bgErr[i] + ")" : "");
-    var map = { hf: ["", (state.sharedBg && !state.bg[i] ? t("bgTemp") + " " : "") + t("bgHf"), true], queued: ["", waitTxt, true], loading: ["", (state.sharedBg && !state.bg[i] ? t("bgTemp") + " " : "") + t("bgLoading"), true], ok: ["ok", "✓ " + t("bgOk"), false], fail: ["warn", failTxt, false] };
+    var map = { api: ["", (state.sharedBg && !state.bg[i] ? t("bgTemp") + " " : "") + t("bgApi"), true], queued: ["", waitTxt, true], loading: ["", (state.sharedBg && !state.bg[i] ? t("bgTemp") + " " : "") + t("bgLoading"), true], ok: ["ok", "✓ " + t("bgOk"), false], fail: ["warn", failTxt, false] };
     var m = map[s] || map.queued;
     node.className = "bg-state " + m[0];
     node.innerHTML = (m[2] ? '<span class="mini" aria-hidden="true"></span>' : "") + "<span>" + escapeHtml(m[1]) + "</span>";
@@ -891,21 +891,21 @@
   // at least BG_GAP_MS apart — also across page reloads (localStorage) — with a countdown.
   // Short prompts (<= 12 words) are used, the picture is zoomed 1.08x from the top so the bottom
   // strip with the free-tier mark is cut off, and "limit" cards are rejected by size + pixels.
-  // If HF_TOKEN is set on the server, Hugging Face draws the backgrounds first (no queue).
+  // If Cloudflare Workers AI is configured on the server, it draws the backgrounds first (no queue).
   var BG_GAP_MS = 47000, BG_TIMEOUT_MS = 75000, BG_MAX_TRIES = 4, BG_KEY = "csai_pollinations_last";
   var BG_W = 1280, BG_H = 720, BG_ZOOM = 1.08;
-  var hfOff = false;   // token rejected / credits used up -> stop asking Hugging Face this session
+  var apiOff = false;   // no service / token rejected -> stop asking the server this session
 
-  // the server draws backgrounds itself when Cloudflare Workers AI and/or Hugging Face is configured
-  function useHf() { return !!(state.data && (state.data.bg_api || state.data.hf)) && !hfOff; }
+  // the server draws backgrounds itself when Cloudflare Workers AI is configured
+  function useApi() { return !!(state.data && state.data.bg_api) && !apiOff; }
 
   function requestBackground(i) {
-    if (useHf()) hfBackground(i); else queueBackground(i);
+    if (useApi()) apiBackground(i); else queueBackground(i);
   }
 
-  function hfBackground(i, attempt) {
+  function apiBackground(i, attempt) {
     var run = state.run, c = state.concepts[i];
-    state.bgState[i] = "hf"; state.bgErr[i] = ""; renderBgState(i);
+    state.bgState[i] = "api"; state.bgErr[i] = ""; renderBgState(i);
     var ctrl = window.AbortController ? new AbortController() : null;
     var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 65000);
     fetch("/api/thumbnails", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -932,10 +932,10 @@
       .catch(function (e) {
         clearTimeout(timer);
         if (run !== state.run) return;
-        if (e && (e.code === 0 || e.code === 401 || e.code === 403 || e.code === 402)) hfOff = true;
+        if (e && (e.code === 0 || e.code === 401 || e.code === 403)) apiOff = true;
         // a slow / busy answer is usually gone a moment later: ask the server once more before Pollinations
-        if (!hfOff && !attempt && !(e && e.name === "AbortError")) {
-          setTimeout(function () { if (run === state.run) hfBackground(i, 1); }, 1500);
+        if (!apiOff && !attempt && !(e && e.name === "AbortError")) {
+          setTimeout(function () { if (run === state.run) apiBackground(i, 1); }, 1500);
           return;
         }
         if (window.console) console.warn("Server AI background failed, using Pollinations:", e && e.message);
