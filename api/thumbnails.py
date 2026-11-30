@@ -70,7 +70,9 @@ CF_TOKEN = (os.environ.get("CF_API_TOKEN") or os.environ.get("CLOUDFLARE_API_TOK
 CF_URL = "https://api.cloudflare.com/client/v4/accounts/%s/ai/run/"
 # FLUX.2 klein: native 1280x720 (~100 neurons); FLUX.1 schnell: square 1024 (~58 neurons) as backup.
 # Free allocation: 10,000 neurons per day -> roughly 95-170 backgrounds per day.
-CF_MODELS = ["@cf/black-forest-labs/flux-2-klein-4b", "@cf/black-forest-labs/flux-1-schnell"]
+# FLUX.1 schnell first: answers in ~2-5 s (square 1024 picture, the page crops it to 16:9).
+# FLUX.2 klein draws 1280x720 natively, but on Workers AI it often hangs for 40+ s, so it is the backup.
+CF_MODELS = ["@cf/black-forest-labs/flux-1-schnell", "@cf/black-forest-labs/flux-2-klein-4b"]
 # Optional override / order, e.g. CF_MODEL="@cf/black-forest-labs/flux-1-schnell" (comma separated)
 _cf_env = [m.strip() for m in (os.environ.get("CF_MODEL") or "").split(",") if m.strip()]
 if _cf_env:
@@ -828,7 +830,8 @@ def cf_background(prompt, seed, size, deadline, tried, models=None, max_slice=No
         if "flux-2" in model:
             body, ctype = _multipart({"prompt": prompt[:2000], "width": size[0], "height": size[1], "seed": seed})
         else:
-            body, ctype = json.dumps({"prompt": prompt[:2000], "steps": 4, "seed": seed}).encode("utf-8"), "application/json"
+            # schnell schema: only prompt + steps ("seed" -> 400 5006 "Additional properties '/seed' not allowed")
+            body, ctype = json.dumps({"prompt": prompt[:2000], "steps": 4}).encode("utf-8"), "application/json"
         req = urllib.request.Request(CF_URL % CF_ACCOUNT + model, data=body, headers={
             "Authorization": "Bearer " + CF_TOKEN, "Content-Type": ctype, "User-Agent": "CreatorStudioAI/1.0"})
         t0 = time.time()
