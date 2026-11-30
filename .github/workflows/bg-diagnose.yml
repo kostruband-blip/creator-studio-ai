@@ -24,14 +24,16 @@ jobs:
                   return {"s": round(time.time()-t,1), "body": d}
               except Exception as e:
                   return {"s": round(time.time()-t,1), "err": repr(e)[:300]}
-          for topic in ["Починил колесо без СТО своими руками", "https://youtu.be/0TZPOmktw2U"]:
-              g = post({"topic": topic, "lang": "ru"})
-              cs = (g.get("body") or {}).get("concepts") or []
-              note("concepts " + topic[:20], {"s": g["s"], "ai": (g.get("body") or {}).get("ai"), "prompts": [c.get("image_prompt") for c in cs], "err": g.get("err") or (g.get("body") or {}).get("error")})
+          P = ["Close-up of a masculine hand holding a tire repair tool near a car tire, bright daylight, high contrast. YouTube thumbnail background, cinematic studio lighting, vivid colors, no text",
+               "A man in a garage next to a car wheel on a balancing rig, thumbs up, cinematic lighting. YouTube thumbnail background, high contrast, no text",
+               "Close-up of a DIY wheel balancing device made of metal and bearings, workshop atmosphere, sharp focus. YouTube thumbnail background, no text"]
+          for k in range(6):
+              r = post({"bg": P[k % 3] + " v%d" % k, "seed": k})
+              b = r.get("body") or {}
+              note("seq %d" % k, {"s": r["s"], "ok": b.get("success"), "tried": b.get("tried")})
+          for rnd in range(2):
               with cf.ThreadPoolExecutor(3) as ex:
-                  res = list(ex.map(lambda c: post({"bg": c.get("image_prompt"), "seed": int(time.time())}), cs))
-              for i, r in enumerate(res):
-                  b = r.get("body") or {}
-                  note("bg %d %s" % (i, topic[:12]), {"s": r["s"], "success": b.get("success"), "model": b.get("model"), "code": b.get("code"), "tried": b.get("tried"), "err": r.get("err")})
+                  res = list(ex.map(lambda i: post({"bg": P[i] + " p%d" % rnd, "seed": i}), range(3)))
+              note("par round %d" % rnd, [{"s": r["s"], "ok": (r.get("body") or {}).get("success")} for r in res])
           PY
           python3 d.py
