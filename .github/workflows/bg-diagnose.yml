@@ -1,0 +1,37 @@
+name: TEMP bg diagnose
+on:
+  push:
+    branches: [arena/1ecc12f0-creator-studio-ai]
+    paths: [.github/workflows/bg-diagnose.yml]
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Diagnose real flow
+        run: |
+          cat > d.py <<'PY'
+          import json, time, urllib.request, urllib.error, concurrent.futures as cf
+          B = "https://creator-studio-ai-psi.vercel.app/api/thumbnails"
+          def note(tag, obj):
+              print("::notice title=%s::%s" % (tag, json.dumps(obj, ensure_ascii=True)[:3800]))
+          def post(body):
+              t = time.time()
+              req = urllib.request.Request(B, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=80) as r:
+                      d = json.loads(r.read())
+                  if d.get("image"): d["image"] = len(d["image"])
+                  return {"s": round(time.time()-t,1), "body": d}
+              except Exception as e:
+                  return {"s": round(time.time()-t,1), "err": repr(e)[:300]}
+          for topic in ["Починил колесо без СТО своими руками", "https://youtu.be/0TZPOmktw2U"]:
+              g = post({"topic": topic, "lang": "ru"})
+              cs = (g.get("body") or {}).get("concepts") or []
+              note("concepts " + topic[:20], {"s": g["s"], "ai": (g.get("body") or {}).get("ai"), "prompts": [c.get("image_prompt") for c in cs], "err": g.get("err") or (g.get("body") or {}).get("error")})
+              with cf.ThreadPoolExecutor(3) as ex:
+                  res = list(ex.map(lambda c: post({"bg": c.get("image_prompt"), "seed": int(time.time())}), cs))
+              for i, r in enumerate(res):
+                  b = r.get("body") or {}
+                  note("bg %d %s" % (i, topic[:12]), {"s": r["s"], "success": b.get("success"), "model": b.get("model"), "code": b.get("code"), "tried": b.get("tried"), "err": r.get("err")})
+          PY
+          python3 d.py
