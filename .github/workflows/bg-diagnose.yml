@@ -1,0 +1,47 @@
+name: TEMP bg diagnose
+on:
+  push:
+    branches: [arena/1ecc12f0-creator-studio-ai]
+    paths: [.github/workflows/bg-diagnose.yml]
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Diagnose
+        run: |
+          cat > d.py <<'PY'
+          import json, time, urllib.request, concurrent.futures as cf
+          B = "https://creator-studio-ai-psi.vercel.app/api/thumbnails"
+          def note(tag, obj):
+              print("::notice title=%s::%s" % (tag, json.dumps(obj, ensure_ascii=True)[:3500]))
+          def get(q):
+              t = time.time()
+              try:
+                  with urllib.request.urlopen(B + q, timeout=75) as r:
+                      return {"http": r.status, "s": round(time.time()-t,1), "body": json.loads(r.read())}
+              except urllib.error.HTTPError as e:
+                  return {"http": e.code, "s": round(time.time()-t,1), "body": e.read()[:300].decode("utf-8","replace")}
+              except Exception as e:
+                  return {"err": repr(e)[:200], "s": round(time.time()-t,1)}
+          def post(i):
+              t = time.time()
+              body = json.dumps({"bg": "young woman with headphones at a computer desk in a modern office, cinematic light, no text", "seed": 1000+i}).encode()
+              req = urllib.request.Request(B, data=body, headers={"Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=75) as r:
+                      d = json.loads(r.read())
+                  d["image"] = len(d.get("image") or "")
+                  return {"i": i, "http": 200, "s": round(time.time()-t,1), "body": d}
+              except urllib.error.HTTPError as e:
+                  return {"i": i, "http": e.code, "s": round(time.time()-t,1), "body": e.read()[:300].decode("utf-8","replace")}
+              except Exception as e:
+                  return {"i": i, "err": repr(e)[:200], "s": round(time.time()-t,1)}
+          note("status", get("?t=%d" % time.time()))
+          note("bgcheck", get("?bgcheck=1&t=%d" % time.time()))
+          with cf.ThreadPoolExecutor(3) as ex:
+              for r in ex.map(post, range(3)):
+                  note("parallel-%d" % r["i"], r)
+          for i in range(3, 5):
+              note("serial-%d" % i, post(i))
+          PY
+          python3 d.py
