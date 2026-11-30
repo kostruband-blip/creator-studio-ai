@@ -38,6 +38,7 @@ POST /api/thumbnails   {"bg": "<image prompt>", "seed": 123}
 """
 
 import base64
+import concurrent.futures
 
 import json
 import os
@@ -82,6 +83,11 @@ if _cf_env:
 # slice and the fast FLUX.1 schnell always keeps enough time to answer.
 CF_SLICE = {"flux-2": 14, "default": 40}
 CF_BUDGET = 45         # seconds for Cloudflare in one request (function maxDuration 60)
+# Workers AI answers in ~2 s, but about 1 call in 5 hangs for 15-40 s or never answers (measured on prod).
+# Hedging: if there is no picture after CF_HEDGE_AFTER s, the same request is sent again in parallel
+# (up to CF_HEDGE_MAX calls) and the first picture wins.
+CF_HEDGE_AFTER = 7
+CF_HEDGE_MAX = 4
 CF_RESERVE = 9         # seconds kept for the next model in the list
 CF_COOLDOWN = 600      # skip a model that just timed out for 10 min (warm function instance)
 _cf_slow = {}          # model -> time.time() when it last timed out
@@ -812,7 +818,32 @@ def _cf_error(e):
         return ""
 
 
-def cf_background(prompt, seed, size, deadline, tried, models=None, max_slice=None):
+def _cf_call(model, prompt, seed, size, timeout):
+    """One Workers AI call -> JPEG/PNG bytes (raises on any problem)."""
+    if "flux-2" in model:
+        body, ctype = _multipart({"prompt": prompt[:2000], "width": size[0], "height": size[1], "seed": seed})
+    else:
+        # schnell schema: only prompt + steps ("seed" -> 400 5006 "Additional properties '/seed' not allowed")
+        body, ctype = json.dumps({"prompt": prompt[:2000], "steps": 4}).encode("utf-8"), "application/json"
+    req = urllib.request.Request(CF_URL % CF_ACCOUNT + model, data=body, headers={
+        "Authorization": "Bearer " + CF_TOKEN, "Content-Type": ctype, "User-Agent": "CreatorStudioAI/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        rtype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        raw = resp.read()
+    if rtype.startswith("image/"):
+        data = raw
+    else:
+        j = json.loads(raw.decode("utf-8", "replace"))
+        img = (j.get("result") or {}).get("image") if isinstance(j, dict) else None
+        if not img:
+            raise RuntimeError("no image in answer")
+        data = base64.b64decode(img)
+    if len(data) < 2000:
+        raise RuntimeError("empty image")
+    return data
+
+
+def cf_background(prompt, seed, size, deadline, tried, models=None, max_slice=None, hedge=True):
     """Cloudflare Workers AI. -> result dict on success, None to try the next service."""
     models = models or CF_MODELS
     now = time.time()
@@ -821,7 +852,6 @@ def cf_background(prompt, seed, size, deadline, tried, models=None, max_slice=No
     for m in models:
         if m not in live:
             tried.append("cloudflare %s: skipped (timed out %ds ago)" % (m.split("/")[-1], now - _cf_slow[m]))
-    live = live or models[-1:]   # never skip everything
     for idx, model in enumerate(live):
         left = deadline - time.time()
         if left < 6:
@@ -829,43 +859,53 @@ def cf_background(prompt, seed, size, deadline, tried, models=None, max_slice=No
         slice_ = max_slice or (CF_SLICE["flux-2"] if "flux-2" in model else CF_SLICE["default"])
         if idx < len(live) - 1:
             slice_ = min(slice_, left - CF_RESERVE)   # keep time for the next model
-        timeout = max(5, min(left, slice_))
-        if "flux-2" in model:
-            body, ctype = _multipart({"prompt": prompt[:2000], "width": size[0], "height": size[1], "seed": seed})
-        else:
-            # schnell schema: only prompt + steps ("seed" -> 400 5006 "Additional properties '/seed' not allowed")
-            body, ctype = json.dumps({"prompt": prompt[:2000], "steps": 4}).encode("utf-8"), "application/json"
-        req = urllib.request.Request(CF_URL % CF_ACCOUNT + model, data=body, headers={
-            "Authorization": "Bearer " + CF_TOKEN, "Content-Type": ctype, "User-Agent": "CreatorStudioAI/1.0"})
-        t0 = time.time()
+        stop_at = time.time() + max(5, min(left, slice_))
         name = model.split("/")[-1]
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=CF_HEDGE_MAX)
+        running, launched, next_at, fatal, t0 = {}, 0, time.time(), None, time.time()
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                rtype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-                raw = resp.read()
-            if rtype.startswith("image/"):
-                data = raw
-            else:
-                j = json.loads(raw.decode("utf-8", "replace"))
-                img = (j.get("result") or {}).get("image") if isinstance(j, dict) else None
-                if not img:
-                    raise RuntimeError("no image in answer")
-                data = base64.b64decode(img)
-            if len(data) < 2000:
-                raise RuntimeError("empty image")
-            _cf_slow.pop(model, None)
-            return {"success": True, "provider": "cloudflare", "model": model, "tried": list(tried),
-                    "elapsed": round(time.time() - t0, 1),
-                    "image": "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")}
-        except urllib.error.HTTPError as e:
-            msg = _cf_error(e)
-            tried.append("cloudflare %s: HTTP %d %s (%.1fs)" % (name, e.code, msg[:110], time.time() - t0))
-            if e.code in (401, 403):
-                break   # token / account id wrong -> same for every model
-        except Exception as e:
-            if "timed out" in str(e) or isinstance(e, TimeoutError):
+            while time.time() < stop_at - 0.2:
+                if launched < (CF_HEDGE_MAX if hedge else 1) and time.time() >= next_at and not fatal:
+                    launched += 1
+                    f = pool.submit(_cf_call, model, prompt, seed + launched, size, max(3, stop_at - time.time()))
+                    running[f] = (launched, time.time())
+                    next_at = time.time() + CF_HEDGE_AFTER
+                if not running:
+                    break
+                wait = max(0.05, min(next_at, stop_at) - time.time()) if launched < CF_HEDGE_MAX else stop_at - time.time()
+                done, _ = concurrent.futures.wait(list(running), timeout=max(0.05, wait),
+                                                  return_when=concurrent.futures.FIRST_COMPLETED)
+                for f in done:
+                    n, started = running.pop(f)
+                    try:
+                        data = f.result()
+                    except urllib.error.HTTPError as e:
+                        tried.append("cloudflare %s #%d: HTTP %d %s (%.1fs)" % (name, n, e.code, _cf_error(e)[:110], time.time() - started))
+                        if e.code in (401, 403):
+                            fatal = "auth"
+                        elif e.code != 429 and 400 <= e.code < 500:
+                            fatal = "input"   # same request -> same answer, do not repeat it
+                        continue
+                    except Exception as e:
+                        if "timed out" in str(e) or isinstance(e, TimeoutError):
+                            _cf_slow[model] = time.time()
+                        tried.append("cloudflare %s #%d: %s %s (%.1fs)" % (name, n, type(e).__name__, str(e)[:80], time.time() - started))
+                        continue
+                    _cf_slow.pop(model, None)
+                    if launched > 1 or tried:
+                        tried.append("cloudflare %s: picture from call #%d of %d" % (name, n, launched))
+                    return {"success": True, "provider": "cloudflare", "model": model, "tried": list(tried),
+                            "elapsed": round(time.time() - t0, 1),
+                            "image": "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")}
+                if fatal and not running:
+                    break
+            for f, (n, started) in running.items():
+                tried.append("cloudflare %s #%d: no answer in %.0fs" % (name, n, time.time() - started))
                 _cf_slow[model] = time.time()
-            tried.append("cloudflare %s: %s %s (%.1fs)" % (name, type(e).__name__, str(e)[:80], time.time() - t0))
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        if fatal == "auth":
+            break   # token / account id wrong -> same for every model
     return None
 
 
@@ -1002,7 +1042,7 @@ class handler(BaseHTTPRequestHandler):  # noqa: N801 - required name for Vercel
                 tried = []
                 _cf_slow.pop(pick[0], None)
                 r = cf_background("red sports car in a neon garage, cinematic", 7, (512, 288), time.time() + 45,
-                                  tried, models=pick[:1], max_slice=40) or {"success": False, "tried": tried,
+                                  tried, models=pick[:1], max_slice=40, hedge=False) or {"success": False, "tried": tried,
                                                               "error": tried[-1] if tried else "no answer"}
             else:
                 r = ai_background("red sports car in a neon garage, cinematic", 7, size=(512, 288))
