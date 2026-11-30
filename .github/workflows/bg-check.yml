@@ -1,0 +1,42 @@
+name: Thumbnail backgrounds check (Cloudflare / HF)
+
+# Manual: GitHub -> Actions -> "Thumbnail backgrounds check" -> Run workflow.
+# Calls the production API like the browser does and prints which AI service drew each picture
+# (results are shown as annotations on the run page).
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check AI backgrounds on production
+        run: |
+          cat > d.py <<'PY'
+          import json, time, urllib.request, urllib.error, concurrent.futures as cf
+          B = "https://creator-studio-ai-psi.vercel.app/api/thumbnails"
+          def note(tag, obj):
+              print("::notice title=%s::%s" % (tag, json.dumps(obj, ensure_ascii=True)[:3500]))
+          def call(q="", body=None):
+              t = time.time()
+              req = urllib.request.Request(B + q, data=body, headers={"Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=75) as r:
+                      d = json.loads(r.read())
+                  if isinstance(d, dict) and d.get("image"):
+                      d["image"] = "%d chars" % len(d["image"])
+                  return {"http": 200, "s": round(time.time() - t, 1), "body": d}
+              except urllib.error.HTTPError as e:
+                  return {"http": e.code, "s": round(time.time() - t, 1), "body": e.read()[:300].decode("utf-8", "replace")}
+              except Exception as e:
+                  return {"err": repr(e)[:200], "s": round(time.time() - t, 1)}
+          ts = int(time.time())
+          note("status", call("?t=%d" % ts))
+          note("model klein", call("?bgcheck=1&model=klein&t=%d" % ts))
+          note("model schnell", call("?bgcheck=1&model=schnell&t=%d" % ts))
+          bg = lambda i: json.dumps({"bg": "young woman with headphones at a computer desk, cinematic light, no text", "seed": ts + i}).encode()
+          with cf.ThreadPoolExecutor(3) as ex:
+              for i, r in enumerate(ex.map(lambda i: call("", bg(i)), range(3))):
+                  note("browser-like request %d" % i, r)
+          PY
+          python3 d.py
