@@ -179,6 +179,11 @@
     max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left;
   }
   .chip:hover { color: var(--text); border-color: var(--accent2); }
+  .chip-demo {
+    display: inline-flex; align-items: center; gap: 8px; font: inherit; font-size: 14px; font-weight: 700;
+    color: var(--text); border-color: var(--accent2); padding: 7px 16px;
+  }
+  .chip-demo:hover { transform: translateY(-1px); }
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 
   .upload { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
@@ -366,9 +371,7 @@
              placeholder="e.g. I fixed a dead washing machine for $5" />
       <div class="examples">
         <span class="label" id="examplesLabel">Try in 1 click:</span>
-        <button type="button" class="chip" data-ex="0"></button>
-        <button type="button" class="chip" data-ex="1"></button>
-        <button type="button" class="chip" data-ex="2"></button>
+        <button type="button" class="chip chip-demo" data-url="https://youtu.be/0TZPOmktw2U" title="https://youtu.be/0TZPOmktw2U"><svg aria-hidden="true" width="16" height="12" viewBox="0 0 24 17"><rect width="24" height="17" rx="4" fill="#ff0033"/><path d="M9.6 4.6v7.8l6.6-3.9z" fill="#fff"/></svg><span id="demoVideoTx">Demo video</span></button>
       </div>
     </div>
 
@@ -492,6 +495,7 @@
       topicPlaceholder: "e.g. I fixed a dead washing machine for $5 — or paste https://youtu.be/…",
       fromVideo: "Thumbnails and titles are made for this video:",
       examplesLabel: "Try in 1 click:",
+      demoVideo: "Demo video",
       examples: ["I fixed a dead washing machine for $5", "iPhone 17 vs Galaxy S26: camera test", "How I got 10K subscribers in 90 days"],
       nicheLabel: "Channel niche (optional)",
       nichePlaceholder: "e.g. DIY appliance repair",
@@ -549,6 +553,7 @@
       topicPlaceholder: "Например: починил стиральную машину за 500 рублей — или вставьте https://youtu.be/…",
       fromVideo: "Обложки и заголовки сделаны для этого видео:",
       examplesLabel: "Попробуйте в 1 клик:",
+      demoVideo: "Демо-видео",
       examples: ["Починил мёртвую стиральную машину за 500 рублей", "iPhone 17 против Galaxy S26: тест камер", "Как я набрал 10 тысяч подписчиков за 90 дней"],
       nicheLabel: "Ниша канала (необязательно)",
       nichePlaceholder: "Например: ремонт бытовой техники",
@@ -606,6 +611,7 @@
       topicPlaceholder: "Наприклад: полагодив пральну машину за 200 гривень — або вставте https://youtu.be/…",
       fromVideo: "Обкладинки та заголовки зроблено для цього відео:",
       examplesLabel: "Спробуйте в 1 клік:",
+      demoVideo: "Демо-відео",
       examples: ["Полагодив мертву пральну машину за 200 гривень", "iPhone 17 проти Galaxy S26: тест камер", "Як я набрав 10 тисяч підписників за 90 днів"],
       nicheLabel: "Ніша каналу (необовʼязково)",
       nichePlaceholder: "Наприклад: ремонт побутової техніки",
@@ -684,6 +690,7 @@
   // ---------- language ----------
   function applyLang() {
     if (window.CSI) CSI.sync(lang);
+    if (el("demoVideoTx")) el("demoVideoTx").textContent = t("demoVideo");
     var ids = ["tagline", "subtagline", "topicLabel", "examplesLabel",
       "nicheLabel", "genLangLabel", "photoLabel", "photoHint", "thumbsTitle", "thumbsSub", "titlesTitle",
       "titlesSub", "footerNote", "tgOpen", "eco1desc", "eco2desc"];
@@ -895,7 +902,7 @@
     if (useHf()) hfBackground(i); else queueBackground(i);
   }
 
-  function hfBackground(i) {
+  function hfBackground(i, attempt) {
     var run = state.run, c = state.concepts[i];
     state.bgState[i] = "hf"; state.bgErr[i] = ""; renderBgState(i);
     var ctrl = window.AbortController ? new AbortController() : null;
@@ -925,6 +932,11 @@
         clearTimeout(timer);
         if (run !== state.run) return;
         if (e && (e.code === 0 || e.code === 401 || e.code === 403 || e.code === 402)) hfOff = true;
+        // a slow / busy answer is usually gone a moment later: ask the server once more before Pollinations
+        if (!hfOff && !attempt && !(e && e.name === "AbortError")) {
+          setTimeout(function () { if (run === state.run) hfBackground(i, 1); }, 1500);
+          return;
+        }
         if (window.console) console.warn("Server AI background failed, using Pollinations:", e && e.message);
         queueBackground(i);   // free Pollinations queue as the backup
       });
@@ -1576,10 +1588,10 @@
 
   // ---------- events ----------
   el("genForm").addEventListener("submit", function (e) { e.preventDefault(); generate(); });
-  var chips = document.querySelectorAll(".chip[data-ex]");
+  var chips = document.querySelectorAll(".chip[data-ex], .chip[data-url]");
   for (var i = 0; i < chips.length; i++) {
     chips[i].addEventListener("click", function () {
-      el("topicInput").value = t("examples")[+this.getAttribute("data-ex")];
+      el("topicInput").value = this.getAttribute("data-url") || t("examples")[+this.getAttribute("data-ex")];
       generate();
     });
   }

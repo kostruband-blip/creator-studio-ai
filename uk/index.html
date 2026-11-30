@@ -402,6 +402,7 @@
     <div class="examples">
       <span class="label" id="examplesLabel">Try a demo:</span>
       <button type="button" class="chip chip-demo" data-url="https://www.youtube.com/@rem-tex" title="https://www.youtube.com/@rem-tex"><svg aria-hidden="true" width="16" height="12" viewBox="0 0 24 17"><rect width="24" height="17" rx="4" fill="#ff0033"/><path d="M9.6 4.6v7.8l6.6-3.9z" fill="#fff"/></svg>@rem-tex</button>
+      <button type="button" class="chip chip-demo" data-url="https://youtu.be/0TZPOmktw2U" title="https://youtu.be/0TZPOmktw2U"><svg aria-hidden="true" width="16" height="12" viewBox="0 0 24 17"><rect width="24" height="17" rx="4" fill="#ff0033"/><path d="M9.6 4.6v7.8l6.6-3.9z" fill="#fff"/></svg><span id="demoVideoTx">Demo video</span></button>
     </div>
   </section>
 
@@ -481,6 +482,7 @@
       subtagline: "Paste your channel or video link and get a full competitor report in seconds.",
       inputPlaceholder: "Paste your YouTube channel or video link…",
       examples: "Try a demo:",
+      demoVideo: "Demo video",
       analyze: "Analyze Channel & Find Top 5 Competitors",
       steps: ["Studying your channel…", "Finding 5 competitors…", "Analyzing viral videos…"],
       nicheTitle: "Your Channel Niche",
@@ -511,6 +513,7 @@
       subtagline: "Вставьте ссылку на канал или видео и получите полный отчёт о конкурентах за секунды.",
       inputPlaceholder: "Вставьте ссылку на свой YouTube-канал или видео…",
       examples: "Попробуйте демо:",
+      demoVideo: "Демо-видео",
       analyze: "Анализировать канал и найти топ-5 конкурентов",
       steps: ["Изучаем ваш канал…", "Ищем 5 конкурентов…", "Анализируем вирусные видео…"],
       nicheTitle: "Ниша вашего канала",
@@ -541,6 +544,7 @@
       subtagline: "Вставте посилання на канал або відео і отримайте повний звіт про конкурентів за секунди.",
       inputPlaceholder: "Вставте посилання на свій YouTube-канал або відео…",
       examples: "Спробуйте демо:",
+      demoVideo: "Демо-відео",
       analyze: "Проаналізувати канал і знайти топ-5 конкурентів",
       steps: ["Вивчаємо ваш канал…", "Шукаємо 5 конкурентів…", "Аналізуємо вірусні відео…"],
       nicheTitle: "Ніша вашого каналу",
@@ -598,6 +602,7 @@
   // ---------- Language application ----------
   function applyLang() {
     if (window.CSI) CSI.sync(lang);
+    if (el("demoVideoTx")) el("demoVideoTx").textContent = t("demoVideo");
     el("aiNotice").textContent = t("aiFallback");
     el("tagline").textContent = t("tagline");
     el("subtagline").textContent = t("subtagline");
