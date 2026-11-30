@@ -97,8 +97,6 @@ the Telegram bot [@remtex_shorts_ai_bot](https://t.me/remtex_shorts_ai_bot).
 | `CF_ACCOUNT_ID`      | optional | Thumbnail Lab: Cloudflare account ID for **Workers AI** (free 10,000 neurons/day ≈ 95–170 backgrounds). Backgrounds are drawn by FLUX.1 schnell (square, cropped to 16:9; up to 40 s per picture) — tried first. FLUX.2 klein is off by default (it hangs on Workers AI), enable it via `CF_MODEL`. |
 | `CF_API_TOKEN`       | optional | Cloudflare API token (template "Workers AI"). Check: `/api/thumbnails?bgcheck=1` (one model: `&model=klein` / `&model=schnell`) or GitHub → Actions → "Thumbnail backgrounds check". FLUX.1 schnell only `prompt` + `steps` (no `seed`). Workers AI usually answers in ~2 s but about 1 call in 5 hangs, so the server hedges: no picture after 7 s → the same request again in parallel (max 4), first picture wins. If all fail the page asks the server once more before Pollinations. |
 | `CF_MODEL`           | optional | Override / order of Workers AI models, comma separated (e.g. `@cf/black-forest-labs/flux-1-schnell`). |
-| `HF_TOKEN`           | optional | Thumbnail Lab: free Hugging Face token (`hf_…`, huggingface.co → Settings → Access Tokens). When set, AI backgrounds 1280×720 are drawn through Hugging Face Inference Providers (FLUX.1-schnell, then FLUX.1-dev; the live provider — hf-inference / Together / Nscale / fal / Replicate — is looked up on the Hub) instead of the free Pollinations queue. Check: `/api/thumbnails?hfcheck=1`. |
-| `HF_MODEL`           | optional | Comma-separated Hugging Face model ids tried before the defaults.  |
 
 > **Gemini 429 (quota exceeded)?** Free limits are counted **per Google Cloud project and per model** (daily limits reset at midnight Pacific). Extra keys only help if they come from **different projects**. Check your live limits at https://aistudio.google.com/rate-limit or enable billing for higher limits.
 
@@ -140,10 +138,10 @@ That's it — visit the deployed site, paste a YouTube link, and analyze.
    the subject), white words with a dense shadow and ONE accent word (Gemini's `highlight`, a number,
    or any word the user wraps in `*asterisks*`). An uploaded photo sits in the right third with a soft
    fade at the bottom, a light outline and an accent glow. Text and sticker are editable per card.
-4. Backgrounds: if Cloudflare Workers AI (`CF_ACCOUNT_ID` + `CF_API_TOKEN`) or `HF_TOKEN` is set, the
-   browser asks `POST /api/thumbnails {"bg": prompt, "seed": n}` (3 in parallel) and gets a ready data-URL:
-   Cloudflare FLUX.2 klein 1280×720 → FLUX.1 schnell → Hugging Face (`router.huggingface.co/<provider>`).
-   Otherwise (or if HF fails) the free `https://image.pollinations.ai/prompt/...` endpoint is used with
+4. Backgrounds: if Cloudflare Workers AI (`CF_ACCOUNT_ID` + `CF_API_TOKEN`) is set, the
+   browser asks `POST /api/thumbnails {"bg": prompt, "seed": n}` (3 in parallel) and gets a ready data-URL
+   from FLUX.1 schnell (hedged calls, see `CF_API_TOKEN` above).
+   Otherwise (or if Cloudflare fails) the free `https://image.pollinations.ai/prompt/...` endpoint is used with
    a short prompt (`bg_prompt`, ≤ 12 words), one picture per ≥ 47 s with a countdown, the image is
    zoomed 1.08× from the top (the bottom strip with the free-tier mark is cut off), and "Free limit
    reached" cards are rejected by size and pixel check. Until a picture arrives (or if every try
