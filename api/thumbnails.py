@@ -84,10 +84,29 @@ CF_BUDGET = 45         # seconds for Cloudflare in one request (function maxDura
 # Hedging: if there is no picture after CF_HEDGE_AFTER s, the same request is sent again in parallel
 # (up to CF_HEDGE_MAX calls) and the first picture wins.
 CF_HEDGE_AFTER = 7
-CF_HEDGE_MAX = 4
+CF_HEDGE_MAX = 3
 CF_RESERVE = 9         # seconds kept for the next model in the list
 CF_COOLDOWN = 600      # skip a model that just timed out for 10 min (warm function instance)
 _cf_slow = {}          # model -> time.time() when it last timed out
+# Free plan: 10,000 neurons per day for the whole account (FLUX.1 schnell 1024x1024, 4 steps = 57.6
+# neurons -> ~170 pictures), reset at 00:00 UTC. When Cloudflare says the allocation is used up
+# (HTTP 429, code 4006) this warm instance stops calling it until the reset.
+_cf_quota_until = 0.0
+
+
+def _next_utc_midnight(now=None):
+    now = time.time() if now is None else now
+    return (int(now) // 86400 + 1) * 86400
+
+
+def _is_quota_error(code, msg):
+    m = (msg or "").lower()
+    return code == 429 and ("4006" in m or "daily free allocation" in m or "neurons" in m)
+
+
+def cf_quota_reset():
+    """Epoch seconds of the next reset while the daily allocation is known to be used up, else 0."""
+    return int(_cf_quota_until) if time.time() < _cf_quota_until else 0
 BG_W, BG_H = 1280, 720
 SHORT_PROMPT_WORDS = 12
 YT_TIMEOUT = 6
@@ -612,6 +631,8 @@ def generate(topic, niche, lang):
     out = _generate(topic, niche, lang, video, notes)
     if out.get("success"):
         out["bg_api"] = bg_api()
+        if cf_quota_reset():
+            out["bg_quota_reset"] = cf_quota_reset()
     if video and out.get("success"):
         out["video"] = {k: video[k] for k in ("id", "url", "title", "channel", "thumbnail")}
     return out
@@ -721,6 +742,7 @@ def _cf_call(model, prompt, seed, size, timeout):
 
 def cf_background(prompt, seed, size, deadline, tried, models=None, max_slice=None, hedge=True):
     """Cloudflare Workers AI. -> result dict on success, None to try the next service."""
+    global _cf_quota_until
     models = models or CF_MODELS
     now = time.time()
     # the first (main) model is never skipped: one slow answer must not switch it off for 10 min
@@ -756,8 +778,12 @@ def cf_background(prompt, seed, size, deadline, tried, models=None, max_slice=No
                     try:
                         data = f.result()
                     except urllib.error.HTTPError as e:
-                        tried.append("cloudflare %s #%d: HTTP %d %s (%.1fs)" % (name, n, e.code, _cf_error(e)[:110], time.time() - started))
-                        if e.code in (401, 403):
+                        msg = _cf_error(e)
+                        tried.append("cloudflare %s #%d: HTTP %d %s (%.1fs)" % (name, n, e.code, msg[:110], time.time() - started))
+                        if _is_quota_error(e.code, msg):
+                            _cf_quota_until = _next_utc_midnight()
+                            fatal = "quota"
+                        elif e.code in (401, 403):
                             fatal = "auth"
                         elif e.code != 429 and 400 <= e.code < 500:
                             fatal = "input"   # same request -> same answer, do not repeat it
@@ -780,8 +806,8 @@ def cf_background(prompt, seed, size, deadline, tried, models=None, max_slice=No
                 _cf_slow[model] = time.time()
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
-        if fatal == "auth":
-            break   # token / account id wrong -> same for every model
+        if fatal in ("auth", "quota"):
+            break   # token / account id wrong or daily allocation used up -> same for every model
     return None
 
 
@@ -790,21 +816,32 @@ def ai_background(prompt, seed, size=(BG_W, BG_H)):
     if not (CF_ACCOUNT and CF_TOKEN):
         return {"success": False, "code": 0, "error": "no image service configured (CF_ACCOUNT_ID + CF_API_TOKEN)",
                 "setup": CF_HELP}
+    if cf_quota_reset():
+        return _quota_answer([])
     prompt = _clean(prompt, 600) or "dramatic cinematic studio scene, no text"
     seed = int(seed) % 2147483647
     tried = []
     r = cf_background(prompt, seed, size, time.time() + CF_BUDGET, tried)
     if r:
         return r
+    if cf_quota_reset():
+        return _quota_answer(tried)
     cf_auth = any("HTTP 401" in x or "HTTP 403" in x for x in tried)
     # 503 = busy / no answer -> the page asks the server again next time; 401 -> wrong token
     return {"success": False, "code": 401 if cf_auth else 503, "tried": tried,
             "error": tried[-1] if tried else "no answer", "setup": CF_HELP if cf_auth else None}
 
 
+def _quota_answer(tried):
+    """Daily free allocation used up -> 429 + reset time; the page switches to Pollinations at once."""
+    return {"success": False, "code": 429, "quota": True, "reset": cf_quota_reset(), "tried": tried,
+            "error": "Cloudflare Workers AI: the free daily allocation (10,000 neurons, ~170 pictures) "
+                     "is used up; it resets at 00:00 UTC"}
+
+
 def bg_api():
-    """True when the server can draw backgrounds itself (Cloudflare Workers AI)."""
-    return bool(CF_ACCOUNT and CF_TOKEN)
+    """True when the server can draw backgrounds itself (Cloudflare Workers AI, quota left)."""
+    return bool(CF_ACCOUNT and CF_TOKEN) and not cf_quota_reset()
 
 
 def parse_lang(value):
@@ -870,7 +907,8 @@ class handler(BaseHTTPRequestHandler):  # noqa: N801 - required name for Vercel
             _send_json(self, out)
             return
         _send_json(self, {"status": "ok", "service": "Thumbnail & Title Lab",
-                          "cloudflare": bool(CF_ACCOUNT and CF_TOKEN), "bg_api": bg_api()})
+                          "cloudflare": bool(CF_ACCOUNT and CF_TOKEN), "bg_api": bg_api(),
+                          "bg_quota_reset": cf_quota_reset() or None})
 
     def do_POST(self):
         try:
