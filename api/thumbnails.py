@@ -71,6 +71,16 @@ CF_URL = "https://api.cloudflare.com/client/v4/accounts/%s/ai/run/"
 # FLUX.2 klein: native 1280x720 (~100 neurons); FLUX.1 schnell: square 1024 (~58 neurons) as backup.
 # Free allocation: 10,000 neurons per day -> roughly 95-170 backgrounds per day.
 CF_MODELS = ["@cf/black-forest-labs/flux-2-klein-4b", "@cf/black-forest-labs/flux-1-schnell"]
+# Optional override / order, e.g. CF_MODEL="@cf/black-forest-labs/flux-1-schnell" (comma separated)
+_cf_env = [m.strip() for m in (os.environ.get("CF_MODEL") or "").split(",") if m.strip()]
+if _cf_env:
+    CF_MODELS = _cf_env
+# Per-model time limits (s). FLUX.2 klein sometimes hangs for 30+ s on Workers AI, so it gets a short
+# slice and the fast FLUX.1 schnell always keeps enough time to answer.
+CF_SLICE = {"flux-2": 14, "default": 25}
+CF_RESERVE = 9         # seconds kept for the next model in the list
+CF_COOLDOWN = 600      # skip a model that just timed out for 10 min (warm function instance)
+_cf_slow = {}          # model -> time.time() when it last timed out
 HF_ROUTER = "https://router.huggingface.co/"
 HF_HUB_API = "https://huggingface.co/api/models/"
 HF_MODELS = [m.strip() for m in (os.environ.get("HF_MODEL") or "").split(",") if m.strip()] + [
@@ -798,20 +808,33 @@ def _cf_error(e):
         return ""
 
 
-def cf_background(prompt, seed, size, deadline, tried):
+def cf_background(prompt, seed, size, deadline, tried, models=None, max_slice=None):
     """Cloudflare Workers AI. -> result dict on success, None to try the next service."""
-    for model in CF_MODELS:
+    models = models or CF_MODELS
+    now = time.time()
+    live = [m for m in models if now - _cf_slow.get(m, 0) > CF_COOLDOWN]
+    for m in models:
+        if m not in live:
+            tried.append("cloudflare %s: skipped (timed out %ds ago)" % (m.split("/")[-1], now - _cf_slow[m]))
+    live = live or models[-1:]   # never skip everything
+    for idx, model in enumerate(live):
         left = deadline - time.time()
         if left < 6:
             break
+        slice_ = max_slice or (CF_SLICE["flux-2"] if "flux-2" in model else CF_SLICE["default"])
+        if idx < len(live) - 1:
+            slice_ = min(slice_, left - CF_RESERVE)   # keep time for the next model
+        timeout = max(5, min(left, slice_))
         if "flux-2" in model:
             body, ctype = _multipart({"prompt": prompt[:2000], "width": size[0], "height": size[1], "seed": seed})
         else:
             body, ctype = json.dumps({"prompt": prompt[:2000], "steps": 4, "seed": seed}).encode("utf-8"), "application/json"
         req = urllib.request.Request(CF_URL % CF_ACCOUNT + model, data=body, headers={
             "Authorization": "Bearer " + CF_TOKEN, "Content-Type": ctype, "User-Agent": "CreatorStudioAI/1.0"})
+        t0 = time.time()
+        name = model.split("/")[-1]
         try:
-            with urllib.request.urlopen(req, timeout=min(left, 40)) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 rtype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
                 raw = resp.read()
             if rtype.startswith("image/"):
@@ -824,15 +847,19 @@ def cf_background(prompt, seed, size, deadline, tried):
                 data = base64.b64decode(img)
             if len(data) < 2000:
                 raise RuntimeError("empty image")
+            _cf_slow.pop(model, None)
             return {"success": True, "provider": "cloudflare", "model": model, "tried": list(tried),
+                    "elapsed": round(time.time() - t0, 1),
                     "image": "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")}
         except urllib.error.HTTPError as e:
             msg = _cf_error(e)
-            tried.append("cloudflare %s: HTTP %d %s" % (model.split("/")[-1], e.code, msg[:110]))
+            tried.append("cloudflare %s: HTTP %d %s (%.1fs)" % (name, e.code, msg[:110], time.time() - t0))
             if e.code in (401, 403):
                 break   # token / account id wrong -> same for every model
         except Exception as e:
-            tried.append("cloudflare %s: %s %s" % (model.split("/")[-1], type(e).__name__, str(e)[:80]))
+            if "timed out" in str(e) or isinstance(e, TimeoutError):
+                _cf_slow[model] = time.time()
+            tried.append("cloudflare %s: %s %s (%.1fs)" % (name, type(e).__name__, str(e)[:80], time.time() - t0))
     return None
 
 
@@ -954,7 +981,17 @@ class handler(BaseHTTPRequestHandler):  # noqa: N801 - required name for Vercel
         query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         if "hfcheck" in query or "bgcheck" in query:   # one small test picture -> status only, no image
             t0 = time.time()
-            r = ai_background("red sports car in a neon garage, cinematic", 7, size=(512, 288))
+            want = (query.get("model") or [""])[0].strip().lower()   # ?bgcheck=1&model=klein|schnell
+            pick = [m for m in CF_MODELS + ["@cf/black-forest-labs/flux-2-klein-4b", "@cf/black-forest-labs/flux-1-schnell"]
+                    if want and want in m]
+            if pick and CF_ACCOUNT and CF_TOKEN:
+                tried = []
+                _cf_slow.pop(pick[0], None)
+                r = cf_background("red sports car in a neon garage, cinematic", 7, (512, 288), time.time() + 45,
+                                  tried, models=pick[:1], max_slice=40) or {"success": False, "tried": tried,
+                                                              "error": tried[-1] if tried else "no answer"}
+            else:
+                r = ai_background("red sports car in a neon garage, cinematic", 7, size=(512, 288))
             out = {"status": "ok", "cloudflare": bool(CF_ACCOUNT and CF_TOKEN), "hf_token": bool(HF_TOKEN),
                    "success": r.get("success"),
                    "model": r.get("model"), "provider": r.get("provider"), "tried": r.get("tried"),
