@@ -37,6 +37,7 @@ ICONS = {
     "/favicon.svg": "image/svg+xml",
     "/favicon-32.png": "image/png",
     "/apple-touch-icon.png": "image/png",
+    "/analytics.js": "application/javascript; charset=utf-8",   # static files served as-is
 }
 
 

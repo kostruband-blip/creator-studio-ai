@@ -281,6 +281,12 @@ block in its language. Switching the language in the UI updates the URL without 
 - Then run `python3 tools/build_i18n_pages.py` — it rebuilds `ru/*.html`, `uk/*.html` and `sitemap.xml`
   (never edit those by hand). CI (`.github/workflows/i18n-check.yml`) fails if you forget.
 - After each production deploy `.github/workflows/indexnow.yml` sends every URL from `sitemap.xml` to IndexNow.
+- Analytics: `analytics.js` (loaded on every page by the generator) turns on **Vercel Web Analytics**
+  (free Hobby plan: 50,000 events/month, no cookies). Switch it on once: Vercel → Project → **Analytics → Enable**.
+  Hobby has no custom events, so key actions are sent as virtual page views
+  `/_action/<action>/<tool>/<lang>[/<detail>]` — in the dashboard open **Pages** and filter by `/_action`:
+  `run/<tool>/<lang>/demo|own` (a successful run), `fail/...`, `demo` (demo chip), `click/.../telegram|koshorts|creatordirectory|youtube|other`,
+  `download/thumbnails/.../png`, `copy/...`. Only the path and `utm_*` tags are sent; nothing runs on localhost.
 - Google Search Console: ownership file `google14d52bf5271f7059.html` in the root (the exact name matters —
   a browser copy like `… (1).html` gives 404). GitHub → Actions → "Site check" checks the file, robots.txt,
   sitemap.xml and that every sitemap URL answers 200 with a canonical tag.
