@@ -1,0 +1,42 @@
+name: Site check (Google verification, robots, sitemap)
+on:
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check production
+        run: |
+          python3 - <<'PY'
+          import urllib.request, urllib.error, xml.etree.ElementTree as ET, sys
+          BASE = "https://creator-studio-ai-psi.vercel.app"
+          bad = 0
+          def get(path):
+              url = path if path.startswith("http") else BASE + path
+              try:
+                  r = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 site-check"}), timeout=30)
+                  return r.status, r.headers.get("Content-Type", ""), r.read()
+              except urllib.error.HTTPError as e:
+                  return e.code, e.headers.get("Content-Type", ""), b""
+          def report(title, ok, msg):
+              global bad
+              bad += 0 if ok else 1
+              print("::%s title=%s::%s" % ("notice" if ok else "error", title, msg), flush=True)
+          s, ct, body = get("/google14d52bf5271f7059.html")
+          report("google verification", s == 200 and body.strip() == b"google-site-verification: google14d52bf5271f7059.html",
+                 "HTTP %s %s %r" % (s, ct, body[:80]))
+          s, ct, body = get("/robots.txt")
+          report("robots.txt", s == 200 and b"Sitemap: " + BASE.encode() + b"/sitemap.xml" in body, "HTTP %s %r" % (s, body[:200]))
+          s, ct, body = get("/sitemap.xml")
+          try:
+              ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+              locs = [u.find("s:loc", ns).text for u in ET.fromstring(body).findall("s:url", ns)]
+          except Exception as e:
+              locs = []
+          report("sitemap.xml", s == 200 and "xml" in ct and len(locs) > 0, "HTTP %s %s, %d URLs" % (s, ct, len(locs)))
+          for u in locs:
+              s, ct, body = get(u)
+              report("page " + u.replace(BASE, "") , s == 200 and b'rel="canonical"' in body, "HTTP %s, %d bytes" % (s, len(body)))
+          sys.exit(1 if bad else 0)
+          PY
