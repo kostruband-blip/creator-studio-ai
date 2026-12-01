@@ -1,0 +1,17 @@
+name: TEMP fetch Vercel analytics script
+on:
+  push:
+    branches: [arena/1ecc12f0-creator-studio-ai]
+    paths: [.github/workflows/tmp-va.yml]
+jobs:
+  f:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          mkdir out
+          curl -sSL https://va.vercel-scripts.com/v1/script.debug.js -o out/script.debug.js
+          curl -sSL https://va.vercel-scripts.com/v1/script.js -o out/script.js
+          curl -s -o /dev/null -w '%{http_code}\n' https://creator-studio-ai-psi.vercel.app/_vercel/insights/script.js > out/prod_status.txt
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with: { name: va, path: out }
