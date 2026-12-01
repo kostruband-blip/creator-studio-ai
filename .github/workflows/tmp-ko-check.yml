@@ -1,0 +1,27 @@
+name: TEMP KoShorts site check
+on:
+  push:
+    branches: [arena/1ecc12f0-creator-studio-ai]
+    paths: [.github/workflows/tmp-ko-check.yml]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          python3 - <<'PY'
+          import urllib.request, urllib.error, xml.etree.ElementTree as ET
+          B = "https://koshorts.vercel.app"
+          def get(u):
+              try:
+                  r = urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 site-check"}), timeout=30)
+                  return r.status, r.headers.get("Content-Type", ""), r.geturl(), r.read()
+              except urllib.error.HTTPError as e:
+                  return e.code, e.headers.get("Content-Type", ""), u, b""
+          def n(t, m): print("::notice title=%s::%s" % (t, m), flush=True)
+          for p in ["/robots.txt", "/sitemap.xml", "/google14d52bf5271f7059.html", "/google14d52bf5271f7059/"]:
+              s, ct, fu, b = get(B + p); n(p, "HTTP %s %s final=%s %r" % (s, ct, fu, b[:160]))
+          s, ct, fu, b = get(B + "/sitemap.xml")
+          ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+          for u in [x.find("s:loc", ns).text for x in ET.fromstring(b).findall("s:url", ns)]:
+              s, ct, fu, body = get(u); n("page " + u.replace(B, ""), "HTTP %s final=%s canonical=%s %d bytes" % (s, fu, b'rel="canonical"' in body, len(body)))
+          PY
