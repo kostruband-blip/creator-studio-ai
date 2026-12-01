@@ -1,0 +1,18 @@
+name: TEMP fetch Vercel analytics script
+on:
+  push:
+    branches: [arena/1ecc12f0-creator-studio-ai]
+    paths: [.github/workflows/tmp-va.yml]
+permissions:
+  contents: write
+jobs:
+  f:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p tmp_va
+          curl -sSL https://va.vercel-scripts.com/v1/script.debug.js -o tmp_va/script.debug.js
+          curl -s -o /dev/null -w '%{http_code}\n' https://creator-studio-ai-psi.vercel.app/_vercel/insights/script.js > tmp_va/prod_status.txt
+          git config user.name tmp-bot; git config user.email tmp-bot@users.noreply.github.com
+          git add tmp_va && git commit -m "TEMP: analytics script dump" && git push
