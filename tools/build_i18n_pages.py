@@ -253,6 +253,8 @@ def head_block(page, lang):
         "pn=q<0?u:u.slice(0,q),k=key(pn);if(k&&pn.indexOf(\"/api\")!==0)a[j].setAttribute(\"href\",path(k,l)+(q<0?\"\":u.slice(q)));}}"
         "return {pageLang:%s,path:path,sync:sync};})();</script>" % (json.dumps(page), page_lang)
     )
+    # Vercel Web Analytics + key actions as virtual page views (see analytics.js)
+    lines.append('<script defer src="/analytics.js"></script>')
     lines.append(
         "<style>.seo-faq{max-width:1100px;margin:36px auto 0;padding:0 16px;color:var(--muted);font-size:14px;line-height:1.6}"
         ".seo-faq h2{color:var(--text);font-size:20px;margin:0 0 10px}.seo-faq h3{color:var(--text);font-size:16px;margin:18px 0 8px}"

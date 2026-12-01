@@ -26,6 +26,11 @@ jobs:
           s, ct, body = get("/google14d52bf5271f7059.html")
           report("google verification", s == 200 and body.strip() == b"google-site-verification: google14d52bf5271f7059.html",
                  "HTTP %s %s %r" % (s, ct, body[:80]))
+          s, ct, body = get("/analytics.js")
+          report("analytics.js", s == 200 and b"_vercel/insights" in body, "HTTP %s %s" % (s, ct))
+          s, ct, body = get("/_vercel/insights/script.js")
+          print("::%s title=Vercel Web Analytics::%s" % ("notice" if s == 200 else "warning",
+                "on (HTTP 200)" if s == 200 else "HTTP %s: switch it on in Vercel -> Project -> Analytics -> Enable" % s), flush=True)
           s, ct, body = get("/robots.txt")
           report("robots.txt", s == 200 and b"Sitemap: " + BASE.encode() + b"/sitemap.xml" in body, "HTTP %s %r" % (s, body[:200]))
           s, ct, body = get("/sitemap.xml")
