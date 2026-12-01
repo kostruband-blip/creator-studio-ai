@@ -1,4 +1,4 @@
-name: Site check (Google verification, robots, sitemap)
+name: Site check (Google verification, robots, sitemap, analytics)
 on:
   workflow_dispatch:
 jobs:
